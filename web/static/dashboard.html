@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>eBPF AI Routing Optimizer</title>
+    <link rel="stylesheet" href="/static/dashboard.css">
+  </head>
+  <body>
+    <main class="shell">
+      <header class="topbar">
+        <div>
+          <h1>eBPF AI Routing Optimizer</h1>
+          <p>Future-performance prediction for packet routing path control</p>
+        </div>
+        <div class="status" id="route-status">
+          Route Status: <span id="current-route">loading</span>
+        </div>
+      </header>
+
+      <section class="controls" aria-label="Experiment controls">
+        <label>
+          Scenario
+          <select id="scenario-select"></select>
+        </label>
+        <label>
+          Strategy
+          <select id="strategy-select"></select>
+        </label>
+        <button data-action="force-a">Force Path A</button>
+        <button data-action="force-b">Force Path B</button>
+        <button data-action="impair-a">Degrade Path A</button>
+        <button data-action="recover-a">Recover Path A</button>
+        <button data-action="iperf-start">Start iperf3 Server</button>
+        <button data-action="iperf-probe">Run iperf3 Probe</button>
+        <button data-action="iperf-stop">Stop iperf3 Server</button>
+      </section>
+
+      <section class="ml-control" aria-label="Path forecast">
+        <div class="ml-head">
+          <h2>Path Forecast</h2>
+          <span id="ml-status" class="badge" data-state="off">—</span>
+        </div>
+        <div class="ml-grid">
+          <div class="ml-cell"><span class="ml-label">Active route</span><strong id="ml-route">—</strong></div>
+          <div class="ml-cell"><span class="ml-label">Strategy</span><strong id="ml-strategy">—</strong></div>
+        </div>
+        <div class="ml-pred">
+          <div class="ml-pred-card pred-a">
+            <h3>Path A — predicted next 5s</h3>
+            <div id="ml-pred-a-body">—</div>
+          </div>
+          <div class="ml-pred-card pred-b">
+            <h3>Path B — predicted next 5s</h3>
+            <div id="ml-pred-b-body">—</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="paths" aria-label="Path panels">
+        <article class="panel" id="path-a-panel">
+          <h2>Path A</h2>
+          <dl>
+            <dt>Interface</dt>
+            <dd id="path-a-iface">r-a</dd>
+            <dt>Next hop</dt>
+            <dd id="path-a-next-hop">10.0.10.2</dd>
+            <dt>pps / bps</dt>
+            <dd><span id="path-a-pps">0</span> / <span id="path-a-bps">0</span></dd>
+            <dt>RTT / loss</dt>
+            <dd><span id="path-a-rtt">0</span> ms / <span id="path-a-loss">0</span></dd>
+            <dt>jitter / throughput</dt>
+            <dd><span id="path-a-jitter">0</span> ms / <span id="path-a-throughput">0</span> Mbps</dd>
+            <dt>Predicted next 5s</dt>
+            <dd id="path-a-prediction">loading</dd>
+          </dl>
+        </article>
+        <article class="panel" id="path-b-panel">
+          <h2>Path B</h2>
+          <dl>
+            <dt>Interface</dt>
+            <dd id="path-b-iface">r-b</dd>
+            <dt>Next hop</dt>
+            <dd id="path-b-next-hop">10.0.20.2</dd>
+            <dt>pps / bps</dt>
+            <dd><span id="path-b-pps">0</span> / <span id="path-b-bps">0</span></dd>
+            <dt>RTT / loss</dt>
+            <dd><span id="path-b-rtt">0</span> ms / <span id="path-b-loss">0</span></dd>
+            <dt>jitter / throughput</dt>
+            <dd><span id="path-b-jitter">0</span> ms / <span id="path-b-throughput">0</span> Mbps</dd>
+            <dt>Predicted next 5s</dt>
+            <dd id="path-b-prediction">loading</dd>
+          </dl>
+        </article>
+      </section>
+
+      <section class="traffic" aria-label="Live traffic graph">
+        <div class="traffic-head">
+          <h2>Live Traffic <span class="unit">packets / sec</span></h2>
+          <div class="legend">
+            <span class="legend-item"><span class="swatch swatch-a"></span>Path A</span>
+            <span class="legend-item"><span class="swatch swatch-b"></span>Path B</span>
+            <span id="traffic-peak" class="peak">peak 0 pps</span>
+          </div>
+        </div>
+        <canvas id="traffic-canvas" width="1120" height="220" role="img"
+                aria-label="Live packets-per-second time series for path A and path B"></canvas>
+      </section>
+
+      <section class="metrics" aria-label="Live metrics">
+        <h2>Live Metrics</h2>
+        <div class="metrics-grid" id="metrics-grid">
+          <div>Waiting for metrics</div>
+        </div>
+        <div class="iperf-summary">
+          iperf3 throughput: <strong id="iperf-throughput">not measured</strong>
+          <span id="iperf-retransmits"></span>
+        </div>
+      </section>
+
+      <section class="results" aria-label="Strategy comparison results">
+        <h2>Strategy Results</h2>
+        <table id="results-table">
+          <thead>
+            <tr>
+              <th>Scenario</th>
+              <th>Strategy</th>
+              <th>RTT</th>
+              <th>Loss</th>
+              <th>Jitter</th>
+              <th>Throughput</th>
+              <th>Flaps</th>
+              <th>SLA</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </section>
+
+      <section class="custom-route" aria-label="Custom Route controls">
+        <h2>Custom Route</h2>
+        <input id="custom-prefix" value="10.0.50.0/24" aria-label="Destination CIDR">
+        <select id="custom-path" aria-label="Route path">
+          <option value="path_a">Path A</option>
+          <option value="path_b" selected>Path B</option>
+        </select>
+        <button data-action="custom-add">Add or Replace</button>
+        <button data-action="custom-delete">Delete</button>
+      </section>
+
+      <section class="log" aria-label="Route switch log">
+        <h2>Route Switch Log</h2>
+        <pre id="event-log"></pre>
+      </section>
+    </main>
+    <script src="/static/dashboard.js"></script>
+  </body>
+</html>

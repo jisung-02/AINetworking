@@ -1,0 +1,22 @@
+service_ip: 10.0.99.2/32
+paths:
+  path_a:
+    router_iface: r-a
+    next_hop: 10.0.10.2
+    server_iface: s-a
+    server_next_hop: 10.0.11.1
+    probe_target: 10.0.11.2
+    baseline_delay_ms: 10
+  path_b:
+    router_iface: r-b
+    next_hop: 10.0.20.2
+    server_iface: s-b
+    server_next_hop: 10.0.21.1
+    probe_target: 10.0.21.2
+    baseline_delay_ms: 25
+namespaces:
+  - client
+  - router
+  - mid_a
+  - mid_b
+  - server
