@@ -18,7 +18,7 @@ def test_setup_dependencies_script_installs_system_and_python_dependencies():
         assert package in script
 
     assert "python3 -m venv --system-site-packages .venv" in script
-    assert "python -m pip install -r requirements.txt" in script
+    assert "python -m pip install -r requirements.lock" in script
     assert "from bcc import BPF" in script
 
 
