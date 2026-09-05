@@ -99,3 +99,36 @@ def test_route_history_has_one_entry_per_decision_step():
     expected_length = EVAL_STEPS - WINDOW
     for result in results:
         assert len(result.route_history) == expected_length
+
+
+def test_long_simulation_never_generates_impossible_packet_loss():
+    import random
+    from routing_optimizer.simulation import scenario_environment
+    paths = scenario_environment('interactive_predictive_degradation', 600, random.Random(1))
+    assert all(0 <= point['loss'] <= 1 for path in paths for point in path)
+
+
+def test_aggregate_reports_per_step_sla_breaches_hidden_by_average():
+    from routing_optimizer.simulation import _aggregate, _point
+    scenario = build_scenarios()[0]
+    points = [_point(0, 0, 0, 100, 1, 8)] * 9 + [_point(200, 0, 0, 100, 1, 8)]
+    result = _aggregate(scenario, 'static', ['path_a'] * 10, points)
+    assert result.sla_violation_rate == 0.1
+
+
+def test_benchmark_excludes_training_and_tuning_seeds():
+    from routing_optimizer.evaluation import validate_eval_seeds
+    import pytest
+    with pytest.raises(ValueError, match='held out'):
+        validate_eval_seeds([1])
+    with pytest.raises(ValueError, match='held out'):
+        validate_eval_seeds([7])
+    assert validate_eval_seeds([20, 21]) == [20, 21]
+
+
+def test_tuning_uses_one_fixed_switch_cost_for_all_candidates():
+    from routing_optimizer.evaluation import policy_score
+    from routing_optimizer.experiment import ExperimentResult
+    result = ExperimentResult('s', 'rule_tuned', ['path_a', 'path_b', 'path_b'], 20., 0., 0., 0., False)
+    # Interactive cost: 20 RTT + one switch at the fixed cost of 8.
+    assert policy_score(result, 'interactive') == 28.

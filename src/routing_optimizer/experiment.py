@@ -27,6 +27,7 @@ class ExperimentResult:
     jitter_ms: float
     throughput_mbps: float
     sla_violated: bool
+    sla_violation_rate: float = 0.0
 
 
 def build_experiment_plan() -> list[ExperimentRun]:

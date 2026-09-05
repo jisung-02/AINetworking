@@ -51,7 +51,7 @@ from routing_optimizer.scenarios import Scenario, build_scenarios
 
 
 DT = 1.0
-WINDOW = 5
+WINDOW = 10
 HORIZON = 5
 TRAIN_STEPS = 80
 EVAL_STEPS = 40
@@ -74,7 +74,7 @@ def _pos(rng: random.Random, value: float, sigma: float, floor: float = 0.0) -> 
 
 
 def _point(rtt: float, loss: float, jitter: float, throughput: float, pps: float, bps: float) -> dict[str, float]:
-    return {"rtt": rtt, "loss": loss, "jitter": jitter, "throughput": throughput, "pps": pps, "bps": bps}
+    return {"rtt": rtt, "loss": min(1.0, max(0.0, loss)), "jitter": jitter, "throughput": throughput, "pps": pps, "bps": bps}
 
 
 def scenario_environment(name: str, steps: int, rng: random.Random) -> tuple[PathTruth, PathTruth]:
@@ -271,15 +271,26 @@ def _aggregate(scenario: Scenario, strategy: str, route_history: list[str], expe
         jitter_ms=round(avg_jitter, 3),
         throughput_mbps=round(avg_throughput, 3),
         sla_violated=sla_violated,
+        sla_violation_rate=mean([float(
+            p['rtt'] > sla.max_rtt_ms or p['loss'] > sla.max_loss_rate or
+            p['jitter'] > sla.max_jitter_ms or p['throughput'] < sla.min_throughput_mbps
+        ) for p in experienced]),
     )
 
 
-def simulate_strategy(scenario: Scenario, strategy: str, model, eval_seed: int = EVAL_SEED) -> ExperimentResult:
+def simulate_strategy(scenario: Scenario, strategy: str, model, eval_seed: int = EVAL_SEED,
+                      cooldown_seconds=COOLDOWN_SECONDS, switching_penalty=SWITCHING_PENALTY,
+                      stress=1.0) -> ExperimentResult:
     # Regenerating from a fixed seed yields the identical eval rollout for every
     # strategy, so the comparison is apples-to-apples. The seed is disjoint from
     # the training seeds, so the model has never seen this rollout.
     rng = random.Random(_seed_for(eval_seed, scenario.name))
     truth_a, truth_b = scenario_environment(scenario.name, EVAL_STEPS, rng)
+    for path in (truth_a, truth_b):
+        for point in path:
+            point['rtt'] *= stress
+            point['jitter'] *= stress
+            point['throughput'] /= stress
     current = "path_a"
     # The rollout starts pinned to path A. Treat the first decision point as
     # immediately after that initial placement so ML must observe a short trend
@@ -297,6 +308,13 @@ def simulate_strategy(scenario: Scenario, strategy: str, model, eval_seed: int =
                 "path_b": PathMetrics(rtt_ms=truth_b[t]["rtt"], loss_rate=truth_b[t]["loss"]),
             }
             decision = choose_rule_route(current_route=current, metrics=metrics)
+        elif strategy == "rule_tuned":
+            predicted = {name: {'next_5s_rtt': point['rtt'], 'next_5s_loss': point['loss'],
+                                'next_5s_jitter': point['jitter'], 'next_5s_throughput': point['throughput']}
+                         for name, point in [('path_a', truth_a[t-1]), ('path_b', truth_b[t-1])]}
+            decision = choose_ml_route(DecisionContext(
+                current, scenario.traffic_type, predicted, float(t-last_switch_step)*DT,
+                cooldown_seconds, switching_penalty, 0.0))
         elif strategy == "ml":
             seconds_since_switch = float(t - last_switch_step) * DT
             window_a = truth_a[t - WINDOW : t]
@@ -318,8 +336,8 @@ def simulate_strategy(scenario: Scenario, strategy: str, model, eval_seed: int =
                     traffic_type=scenario.traffic_type,
                     predicted_by_path=predicted,
                     seconds_since_switch=seconds_since_switch,
-                    cooldown_seconds=COOLDOWN_SECONDS,
-                    switching_penalty=SWITCHING_PENALTY,
+                    cooldown_seconds=cooldown_seconds,
+                    switching_penalty=switching_penalty,
                     confidence_penalty=confidence_penalty,
                 )
             )
