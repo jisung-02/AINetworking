@@ -17,12 +17,13 @@ def test_dashboard_js_logs_plain_text_http_errors():
         const js = fs.readFileSync('web/static/dashboard.js', 'utf8');
         const elements = new Map();
         function element(selector) {
-          if (!elements.has(selector)) elements.set(selector, { textContent: '', innerHTML: '', value: '', dataset: {} });
+          if (!elements.has(selector)) elements.set(selector, { textContent: '', innerHTML: '', value: '', dataset: {}, getContext: () => null });
           return elements.get(selector);
         }
         const context = {
           document: {
             querySelector: element,
+            querySelectorAll: () => [],
             addEventListener() {},
           },
           fetch: async () => ({
@@ -62,7 +63,7 @@ def test_dashboard_js_refreshes_metrics_after_custom_route_change():
         let clickHandler;
         const calls = [];
         function element(selector) {
-          if (!elements.has(selector)) elements.set(selector, { textContent: '', innerHTML: '', value: '', dataset: {} });
+          if (!elements.has(selector)) elements.set(selector, { textContent: '', innerHTML: '', value: '', dataset: {}, getContext: () => null });
           return elements.get(selector);
         }
         element('#custom-prefix').value = '10.0.99.2/32';
@@ -77,6 +78,7 @@ def test_dashboard_js_refreshes_metrics_after_custom_route_change():
         const context = {
           document: {
             querySelector: element,
+            querySelectorAll: () => [],
             addEventListener(type, handler) { if (type === 'click') clickHandler = handler; },
           },
           fetch: async (url, options = {}) => {
@@ -113,3 +115,25 @@ def test_dashboard_js_refreshes_metrics_after_custom_route_change():
     assert '["/api/route/custom","POST"]' in completed.stdout
     assert '["/api/metrics","GET"]' in completed.stdout
     assert "path_b" in completed.stdout
+
+
+def test_missing_metrics_render_as_unknown_and_control_errors_propagate():
+    if shutil.which('node') is None:
+        pytest.skip('node is required')
+    script = r'''
+const vm = require('node:vm');
+const fs = require('node:fs');
+const elements = new Map();
+const element = key => { if (!elements.has(key)) elements.set(key, {textContent:'', innerHTML:'', dataset:{}, getContext:()=>null}); return elements.get(key); };
+const context = { document: {querySelector:element, querySelectorAll:()=>[], addEventListener(){}},
+fetch: async()=>({ok:false, headers:{get:()=> 'application/json'}, json:async()=>({detail:'route failed'})}),
+setInterval(){}, Date, console };
+vm.runInNewContext(fs.readFileSync('web/static/dashboard.js','utf8'), context);
+vm.runInNewContext(`updatePath('path-a', {pps:null, prediction:null}); console.log(fmt(null), fmt(undefined), fmt(0));`, context);
+context.postControl('/api/control/degrade').then(()=>console.log('swallowed'), err=>console.log(err.message));
+setTimeout(()=>console.log(element('#path-a-prediction').textContent), 30);
+'''
+    result = subprocess.run(['node'], input=script, text=True, capture_output=True, check=True)
+    assert '— — 0.00' in result.stdout
+    assert 'route failed' in result.stdout
+    assert 'swallowed' not in result.stdout

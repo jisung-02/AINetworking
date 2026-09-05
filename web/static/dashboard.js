@@ -3,93 +3,51 @@ const log = document.querySelector("#event-log");
 const TRAFFIC_MAX_POINTS = 60;
 const trafficHistory = { path_a: [], path_b: [] };
 const TRAFFIC_COLORS = { path_a: "#2563eb", path_b: "#f59e0b" };
-const TRAFFIC_FILLS = { path_a: "rgba(37, 99, 235, 0.14)", path_b: "rgba(245, 158, 11, 0.16)" };
+let dashboardMode = "simulation";
+let refreshing = false;
+let lastSample = null;
 
 function recordTraffic(paths) {
   for (const name of ["path_a", "path_b"]) {
     const series = trafficHistory[name];
-    const pps = Number(paths?.[name]?.pps);
-    series.push(Number.isFinite(pps) ? pps : 0);
+    const pps = paths?.[name]?.pps;
+    series.push(typeof pps === "number" && Number.isFinite(pps) ? pps : null);
     if (series.length > TRAFFIC_MAX_POINTS) series.shift();
   }
 }
 
 function drawTrafficChart() {
   const canvas = document.querySelector("#traffic-canvas");
-  // In the node smoke-test the element mock has no getContext; bail out safely.
-  const ctx = canvas && typeof canvas.getContext === "function" ? canvas.getContext("2d") : null;
+  const ctx = canvas.getContext("2d");
   if (!ctx) return;
-
-  const width = canvas.width;
-  const height = canvas.height;
-  const pad = { top: 16, right: 14, bottom: 20, left: 44 };
-  const plotW = width - pad.left - pad.right;
-  const plotH = height - pad.top - pad.bottom;
-
-  let peak = 10;
-  for (const name of ["path_a", "path_b"]) {
-    for (const value of trafficHistory[name]) if (value > peak) peak = value;
-  }
+  const width = canvas.width, height = canvas.height;
+  const left = 48, top = 18, bottom = height - 24;
+  const peak = Math.max(10, ...Object.values(trafficHistory).flat().filter(v => v !== null));
   const yMax = peak * 1.15;
-
   ctx.clearRect(0, 0, width, height);
-  ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
-  ctx.textAlign = "right";
-  ctx.textBaseline = "middle";
-  const rows = 4;
-  for (let i = 0; i <= rows; i += 1) {
-    const y = pad.top + (plotH * i) / rows;
+  ctx.font = "11px system-ui";
+  for (let i = 0; i <= 4; i++) {
+    const y = top + (bottom - top) * i / 4;
     ctx.strokeStyle = "#e7ecf3";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pad.left, y);
-    ctx.lineTo(width - pad.right, y);
-    ctx.stroke();
-    ctx.fillStyle = "#94a3b8";
-    ctx.fillText((yMax * (1 - i / rows)).toFixed(0), pad.left - 7, y);
+    ctx.beginPath(); ctx.moveTo(left, y); ctx.lineTo(width - 16, y); ctx.stroke();
+    ctx.fillStyle = "#64748b";
+    ctx.fillText((yMax * (1 - i / 4)).toFixed(0), 4, y);
   }
-
-  const step = plotW / (TRAFFIC_MAX_POINTS - 1);
   for (const name of ["path_a", "path_b"]) {
     const series = trafficHistory[name];
-    if (series.length === 0) continue;
-    const pointAt = (i) => {
-      const x = width - pad.right - (series.length - 1 - i) * step;
-      const y = pad.top + plotH * (1 - series[i] / yMax);
-      return [x, y];
-    };
-
+    ctx.strokeStyle = TRAFFIC_COLORS[name]; ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(pointAt(0)[0], pad.top + plotH);
-    for (let i = 0; i < series.length; i += 1) {
-      const [x, y] = pointAt(i);
-      ctx.lineTo(x, y);
-    }
-    ctx.lineTo(pointAt(series.length - 1)[0], pad.top + plotH);
-    ctx.closePath();
-    ctx.fillStyle = TRAFFIC_FILLS[name];
-    ctx.fill();
-
-    ctx.beginPath();
-    for (let i = 0; i < series.length; i += 1) {
-      const [x, y] = pointAt(i);
-      if (i === 0) ctx.moveTo(x, y);
-      else ctx.lineTo(x, y);
-    }
-    ctx.strokeStyle = TRAFFIC_COLORS[name];
-    ctx.lineWidth = 2;
-    ctx.lineJoin = "round";
+    let connected = false;
+    series.forEach((value, i) => {
+      if (value === null) { connected = false; return; }
+      const x = width - 16 - (series.length - 1 - i) * (width - left - 16) / (TRAFFIC_MAX_POINTS - 1);
+      const y = bottom - value / yMax * (bottom - top);
+      if (connected) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+      connected = true;
+    });
     ctx.stroke();
-
-    const [lastX, lastY] = pointAt(series.length - 1);
-    ctx.beginPath();
-    ctx.arc(lastX, lastY, 3.5, 0, Math.PI * 2);
-    ctx.fillStyle = TRAFFIC_COLORS[name];
-    ctx.fill();
   }
-
-  const peakEl = document.querySelector("#traffic-peak");
-  if (peakEl) peakEl.textContent = `peak ${peak.toFixed(0)} pps`;
+  document.querySelector("#traffic-peak").textContent = `peak ${peak.toFixed(0)} pps`;
 }
 
 function appendLog(message) {
@@ -127,6 +85,10 @@ async function jsonFetch(url, options = {}) {
 
 async function loadStatus() {
   const data = await jsonFetch("/api/status");
+  dashboardMode = data.mode || "simulation";
+  document.querySelector("#mode-label").textContent = dashboardMode === "live" ? "LIVE · Linux measurements" : "SIMULATION · synthetic data";
+  document.querySelector("#scenario-select").disabled = dashboardMode === "live";
+  for (const button of document.querySelectorAll("[data-live-only]")) button.disabled = dashboardMode !== "live";
   document.querySelector("#current-route").textContent = data.service_ip;
   const scenarioSelect = document.querySelector("#scenario-select");
   const strategySelect = document.querySelector("#strategy-select");
@@ -139,8 +101,9 @@ async function loadStatus() {
 }
 
 function fmt(value, digits = 2) {
+  if (value === null || value === undefined || value === "") return "—";
   const number = Number(value);
-  if (!Number.isFinite(number)) return "0";
+  if (!Number.isFinite(number)) return "—";
   return number.toFixed(digits);
 }
 
@@ -151,11 +114,7 @@ function updatePath(prefix, metrics) {
   document.querySelector(`#${prefix}-loss`).textContent = fmt(metrics.loss_rate, 3);
   document.querySelector(`#${prefix}-jitter`).textContent = fmt(metrics.jitter_ms, 1);
   document.querySelector(`#${prefix}-throughput`).textContent = fmt(metrics.throughput_mbps, 1);
-  document.querySelector(`#${prefix}-prediction`).textContent =
-    `RTT ${fmt(metrics.prediction.next_5s_rtt, 1)} ms, ` +
-    `loss ${fmt(metrics.prediction.next_5s_loss, 3)}, ` +
-    `jitter ${fmt(metrics.prediction.next_5s_jitter, 1)} ms, ` +
-    `${fmt(metrics.prediction.next_5s_throughput, 1)} Mbps`;
+  renderPrediction(`${prefix}-prediction`, metrics.prediction);
 }
 
 async function loadMetrics() {
@@ -163,8 +122,17 @@ async function loadMetrics() {
   document.querySelector("#current-route").textContent = data.current_route;
   updatePath("path-a", data.paths.path_a);
   updatePath("path-b", data.paths.path_b);
-  recordTraffic(data.paths);
-  drawTrafficChart();
+  const sample = data.updated_at ?? data.step;
+  if (sample !== lastSample || data.telemetry_status !== "fresh") {
+    recordTraffic(data.paths);
+    drawTrafficChart();
+    lastSample = sample;
+  }
+  document.querySelector("#data-status").textContent = `${data.telemetry_status || "missing"} · ${data.source || "no source"}`;
+  document.querySelector("#sample-age").textContent = data.updated_at ? `${fmt(Math.max(0, Date.now() / 1000 - data.updated_at), 1)} s ago` : "—";
+  document.querySelector("#sources").textContent = dashboardMode === "live"
+    ? "Packets: eBPF · RTT/loss: ping · Jitter: RTT deviation proxy · Throughput: active iperf3 probes (includes probe load)"
+    : "All displayed path metrics and predictions use a synthetic environment.";
   document.querySelector("#metrics-grid").innerHTML = Object.entries(data.paths)
     .map(([name, metrics]) => `
       <div class="metric-cell">
@@ -218,8 +186,14 @@ async function loadControl() {
     status.dataset.state = "off";
     return;
   }
-  status.textContent = "live";
-  status.dataset.state = "on";
+  status.textContent = data.error ? "ERROR" : data.paused ? "PAUSED" : data.mode === "live" ? "MEASURED" : "SIMULATED";
+  document.querySelector("#decision-reason").textContent = data.decision?.reason || "—";
+  document.querySelector("#control-error").textContent = data.error || "";
+  document.querySelector("#strategy-select").value = data.strategy;
+  if (data.scenario) document.querySelector("#scenario-select").value = data.scenario;
+  document.querySelector("#switch-history").textContent = (data.log || []).map(entry =>
+    `${entry.from} → ${entry.to} · ${entry.reason}`).join("\n") || "No confirmed switches";
+  status.dataset.state = data.error ? "error" : data.paused ? "off" : "on";
   document.querySelector("#ml-route").textContent = data.current_route;
   document.querySelector("#ml-strategy").textContent = data.strategy;
   renderPrediction("ml-pred-a-body", data.paths?.path_a?.prediction);
@@ -227,15 +201,14 @@ async function loadControl() {
 }
 
 async function postControl(url, body) {
-  try {
-    return await jsonFetch(url, { method: "POST", body: body ? JSON.stringify(body) : undefined });
-  } catch (_error) {
-    return null;
-  }
+  return jsonFetch(url, { method: "POST", body: body ? JSON.stringify(body) : undefined });
 }
 
 async function refreshDashboard() {
-  await Promise.all([loadMetrics(), loadResults(), loadControl()]);
+  if (refreshing) return;
+  refreshing = true;
+  try { await Promise.all([loadMetrics(), loadControl()]); }
+  finally { refreshing = false; }
 }
 
 document.addEventListener("click", async (event) => {
@@ -243,34 +216,27 @@ document.addEventListener("click", async (event) => {
   if (!action) return;
 
   try {
+    if (action === "resume" || action === "pause") {
+      await postControl(`/api/control/${action}`);
+      await loadControl();
+    }
     if (action === "force-a") {
       await jsonFetch("/api/route/force", { method: "POST", body: JSON.stringify({ path: "path_a" }) });
       appendLog("forced route to path A");
-      await loadMetrics();
+      await Promise.all([loadMetrics(), loadControl()]);
     }
     if (action === "force-b") {
       await jsonFetch("/api/route/force", { method: "POST", body: JSON.stringify({ path: "path_b" }) });
       appendLog("forced route to path B");
-      await loadMetrics();
+      await Promise.all([loadMetrics(), loadControl()]);
     }
     if (action === "impair-a") {
       await postControl("/api/control/degrade");
-      try {
-        await jsonFetch("/api/topology/impair-a", { method: "POST" });
-      } catch (_error) {
-        // netem impairment is optional (needs the live topology); the live ML
-        // environment is already degraded above.
-      }
       appendLog("degraded path A");
       await Promise.all([loadMetrics(), loadControl()]);
     }
     if (action === "recover-a") {
       await postControl("/api/control/recover");
-      try {
-        await jsonFetch("/api/topology/recover-a", { method: "POST" });
-      } catch (_error) {
-        // see impair-a
-      }
       appendLog("recovered path A");
       await Promise.all([loadMetrics(), loadControl()]);
     }
@@ -331,5 +297,6 @@ document.addEventListener("change", async (event) => {
 });
 
 loadStatus().catch((error) => appendLog(`status error: ${error.message}`));
+loadResults().catch((error) => appendLog(`results error: ${error.message}`));
 refreshDashboard().catch((error) => appendLog(`refresh error: ${error.message}`));
 setInterval(() => refreshDashboard().catch((error) => appendLog(`refresh error: ${error.message}`)), 1000);

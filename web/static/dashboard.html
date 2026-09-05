@@ -18,6 +18,14 @@
         </div>
       </header>
 
+      <section class="data-banner" aria-label="Data provenance">
+        <strong id="mode-label">Loading mode</strong>
+        <span id="data-status">Waiting for data</span>
+        <span>Last measurement: <strong id="sample-age">—</strong></span>
+        <p id="sources"></p>
+      </section>
+      <p id="control-error" role="alert"></p>
+
       <section class="controls" aria-label="Experiment controls">
         <label>
           Scenario
@@ -27,13 +35,15 @@
           Strategy
           <select id="strategy-select"></select>
         </label>
+        <button data-action="resume">Resume automatic control</button>
+        <button data-action="pause">Pause</button>
         <button data-action="force-a">Force Path A</button>
         <button data-action="force-b">Force Path B</button>
         <button data-action="impair-a">Degrade Path A</button>
         <button data-action="recover-a">Recover Path A</button>
-        <button data-action="iperf-start">Start iperf3 Server</button>
-        <button data-action="iperf-probe">Run iperf3 Probe</button>
-        <button data-action="iperf-stop">Stop iperf3 Server</button>
+        <button data-action="iperf-start" data-live-only>Start iperf3 Server</button>
+        <button data-action="iperf-probe" data-live-only>Run iperf3 Probe</button>
+        <button data-action="iperf-stop" data-live-only>Stop iperf3 Server</button>
       </section>
 
       <section class="ml-control" aria-label="Path forecast">
@@ -66,11 +76,11 @@
             <dt>Next hop</dt>
             <dd id="path-a-next-hop">10.0.10.2</dd>
             <dt>pps / bps</dt>
-            <dd><span id="path-a-pps">0</span> / <span id="path-a-bps">0</span></dd>
+            <dd><span id="path-a-pps">—</span> / <span id="path-a-bps">—</span></dd>
             <dt>RTT / loss</dt>
-            <dd><span id="path-a-rtt">0</span> ms / <span id="path-a-loss">0</span></dd>
+            <dd><span id="path-a-rtt">—</span> ms / <span id="path-a-loss">—</span></dd>
             <dt>jitter / throughput</dt>
-            <dd><span id="path-a-jitter">0</span> ms / <span id="path-a-throughput">0</span> Mbps</dd>
+            <dd><span id="path-a-jitter">—</span> ms / <span id="path-a-throughput">—</span> Mbps</dd>
             <dt>Predicted next 5s</dt>
             <dd id="path-a-prediction">loading</dd>
           </dl>
@@ -83,11 +93,11 @@
             <dt>Next hop</dt>
             <dd id="path-b-next-hop">10.0.20.2</dd>
             <dt>pps / bps</dt>
-            <dd><span id="path-b-pps">0</span> / <span id="path-b-bps">0</span></dd>
+            <dd><span id="path-b-pps">—</span> / <span id="path-b-bps">—</span></dd>
             <dt>RTT / loss</dt>
-            <dd><span id="path-b-rtt">0</span> ms / <span id="path-b-loss">0</span></dd>
+            <dd><span id="path-b-rtt">—</span> ms / <span id="path-b-loss">—</span></dd>
             <dt>jitter / throughput</dt>
-            <dd><span id="path-b-jitter">0</span> ms / <span id="path-b-throughput">0</span> Mbps</dd>
+            <dd><span id="path-b-jitter">—</span> ms / <span id="path-b-throughput">—</span> Mbps</dd>
             <dt>Predicted next 5s</dt>
             <dd id="path-b-prediction">loading</dd>
           </dl>
@@ -119,7 +129,8 @@
       </section>
 
       <section class="results" aria-label="Strategy comparison results">
-        <h2>Strategy Results</h2>
+        <h2>Simulation Strategy Results</h2>
+        <p>Held-out synthetic rollout. These are separate from the live measurements above.</p>
         <table id="results-table">
           <thead>
             <tr>
@@ -144,12 +155,14 @@
           <option value="path_a">Path A</option>
           <option value="path_b" selected>Path B</option>
         </select>
-        <button data-action="custom-add">Add or Replace</button>
-        <button data-action="custom-delete">Delete</button>
+        <button data-action="custom-add" data-live-only>Add or Replace</button>
+        <button data-action="custom-delete" data-live-only>Delete</button>
       </section>
 
       <section class="log" aria-label="Route switch log">
         <h2>Route Switch Log</h2>
+        <p>Decision: <strong id="decision-reason">—</strong></p>
+        <pre id="switch-history">No confirmed switches</pre>
         <pre id="event-log"></pre>
       </section>
     </main>
