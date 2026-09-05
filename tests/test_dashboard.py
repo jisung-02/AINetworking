@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import time
 
 import pandas as pd
 from fastapi.testclient import TestClient
@@ -8,6 +9,26 @@ from routing_optimizer.dashboard import create_app
 from routing_optimizer.experiment import STRATEGIES
 from routing_optimizer.live_metrics import RESULT_COLUMNS, parse_current_route
 from routing_optimizer.scenarios import build_scenarios
+
+
+class KernelRoutes:
+    def __init__(self):
+        self.commands = []
+        self.forward = "a"
+        self.reply = "a"
+
+    def __call__(self, command):
+        self.commands.append(command)
+        if "replace" in command:
+            if command[5] == "router":
+                self.forward = command[-1][-1]
+            else:
+                self.reply = command[-1][-1]
+        if "get" in command:
+            if command[5] == "router":
+                return "via 10.0.10.2 dev r-a" if self.forward == "a" else "via 10.0.20.2 dev r-b"
+            return "via 10.0.11.1 dev s-a" if self.reply == "a" else "via 10.0.21.1 dev s-b"
+        return "ok"
 
 
 def complete_result_rows(first_row: dict[str, object] | None = None) -> list[dict[str, object]]:
@@ -37,7 +58,7 @@ def complete_result_rows(first_row: dict[str, object] | None = None) -> list[dic
 
 
 def test_dashboard_status_endpoint_contains_paths_scenarios_and_strategies():
-    client = TestClient(create_app(command_runner=lambda command: "ok"))
+    client = TestClient(create_app(mode="live", command_runner=lambda command: "ok"))
 
     response = client.get("/api/status")
 
@@ -50,13 +71,15 @@ def test_dashboard_status_endpoint_contains_paths_scenarios_and_strategies():
 
 
 def test_dashboard_route_endpoints_build_safe_commands():
-    commands = []
-    client = TestClient(create_app(command_runner=lambda command: commands.append(command) or "ok"))
+    kernel = KernelRoutes()
+    client = TestClient(create_app(mode="live", command_runner=kernel))
 
     assert client.post("/api/route/force", json={"path": "path_b"}).status_code == 200
     assert client.post("/api/route/custom", json={"destination_cidr": "10.0.50.0/24", "path": "path_b"}).status_code == 200
     assert client.request("DELETE", "/api/route/custom", json={"destination_cidr": "10.0.50.0/24"}).status_code == 200
 
+    commands = [cmd for cmd in kernel.commands if "get" not in cmd]
+    assert kernel.forward == kernel.reply == "b"
     assert commands[0][:2] == ["sudo", "-n"]
     assert commands[0][-4:] == ["via", "10.0.20.2", "dev", "r-b"]
     assert commands[1][:2] == ["sudo", "-n"]
@@ -70,12 +93,14 @@ def test_dashboard_route_endpoints_build_safe_commands():
 
 
 def test_dashboard_custom_route_updates_reply_path_for_service_ip():
-    commands = []
-    client = TestClient(create_app(command_runner=lambda command: commands.append(command) or "ok"))
+    kernel = KernelRoutes()
+    client = TestClient(create_app(mode="live", command_runner=kernel))
 
     response = client.post("/api/route/custom", json={"destination_cidr": "10.0.99.2/32", "path": "path_b"})
 
     assert response.status_code == 200
+    commands = [cmd for cmd in kernel.commands if "get" not in cmd]
+    assert kernel.forward == kernel.reply == "b"
     assert commands[0][-4:] == ["via", "10.0.20.2", "dev", "r-b"]
     assert commands[1][-4:] == ["via", "10.0.21.1", "dev", "s-b"]
 
@@ -83,7 +108,7 @@ def test_dashboard_custom_route_updates_reply_path_for_service_ip():
 def test_dashboard_custom_delete_rejects_managed_service_route_without_running_command():
     commands = []
     client = TestClient(
-        create_app(command_runner=lambda command: commands.append(command) or "ok"),
+        create_app(mode="live", command_runner=lambda command: commands.append(command) or "ok"),
         raise_server_exceptions=False,
     )
 
@@ -95,7 +120,7 @@ def test_dashboard_custom_delete_rejects_managed_service_route_without_running_c
 
 
 def test_dashboard_route_validation_errors_return_json_400():
-    client = TestClient(create_app(command_runner=lambda command: "ok"), raise_server_exceptions=False)
+    client = TestClient(create_app(mode="live", command_runner=lambda command: "ok"), raise_server_exceptions=False)
 
     invalid_cidr = client.post("/api/route/custom", json={"destination_cidr": "not-a-cidr", "path": "path_b"})
     invalid_path = client.post("/api/route/force", json={"path": "path_c"})
@@ -108,7 +133,7 @@ def test_dashboard_route_validation_errors_return_json_400():
 
 def test_dashboard_topology_controls_call_scripts():
     commands = []
-    client = TestClient(create_app(command_runner=lambda command: commands.append(command) or "ok"))
+    client = TestClient(create_app(mode="live", command_runner=lambda command: commands.append(command) or "ok"))
 
     assert client.post("/api/topology/impair-a").status_code == 200
     assert client.post("/api/topology/recover-a").status_code == 200
@@ -128,7 +153,7 @@ def test_dashboard_iperf_endpoints_start_stop_and_probe():
             return '{"end":{"sum_received":{"bits_per_second":42500000.0,"retransmits":2}}}'
         return "ok"
 
-    client = TestClient(create_app(command_runner=runner))
+    client = TestClient(create_app(mode="live", command_runner=runner))
 
     assert client.post("/api/iperf/start").status_code == 200
     probe = client.post("/api/iperf/probe", json={"seconds": 3})
@@ -161,7 +186,7 @@ def test_dashboard_iperf_endpoints_start_stop_and_probe():
 
 def test_dashboard_iperf_probe_rejects_invalid_duration_without_running_command():
     commands = []
-    client = TestClient(create_app(command_runner=lambda command: commands.append(command) or "ok"))
+    client = TestClient(create_app(mode="live", command_runner=lambda command: commands.append(command) or "ok"))
 
     response = client.post("/api/iperf/probe", json={"seconds": 0})
 
@@ -172,7 +197,7 @@ def test_dashboard_iperf_probe_rejects_invalid_duration_without_running_command(
 
 def test_dashboard_iperf_probe_rejects_non_integer_duration_without_running_command():
     commands = []
-    client = TestClient(create_app(command_runner=lambda command: commands.append(command) or "ok"))
+    client = TestClient(create_app(mode="live", command_runner=lambda command: commands.append(command) or "ok"))
 
     for payload in [{"seconds": True}, {"seconds": "3"}, {"seconds": 3.5}]:
         response = client.post("/api/iperf/probe", json=payload)
@@ -182,7 +207,7 @@ def test_dashboard_iperf_probe_rejects_non_integer_duration_without_running_comm
 
 
 def test_dashboard_iperf_probe_returns_json_error_for_malformed_output():
-    client = TestClient(create_app(command_runner=lambda command: "not json"), raise_server_exceptions=False)
+    client = TestClient(create_app(mode="live", command_runner=lambda command: "not json"), raise_server_exceptions=False)
 
     response = client.post("/api/iperf/probe", json={"seconds": 3})
 
@@ -192,7 +217,7 @@ def test_dashboard_iperf_probe_returns_json_error_for_malformed_output():
 
 def test_dashboard_iperf_probe_returns_json_error_for_iperf_error_payload():
     client = TestClient(
-        create_app(command_runner=lambda command: '{"error":"unable to connect to server"}'),
+        create_app(mode="live", command_runner=lambda command: '{"error":"unable to connect to server"}'),
         raise_server_exceptions=False,
     )
 
@@ -204,7 +229,7 @@ def test_dashboard_iperf_probe_returns_json_error_for_iperf_error_payload():
 
 def test_dashboard_iperf_probe_returns_json_error_for_invalid_numeric_payload():
     client = TestClient(
-        create_app(command_runner=lambda command: '{"end":{"sum_received":{"bits_per_second":"NaN","retransmits":0}}}'),
+        create_app(mode="live", command_runner=lambda command: '{"end":{"sum_received":{"bits_per_second":"NaN","retransmits":0}}}'),
         raise_server_exceptions=False,
     )
 
@@ -218,7 +243,7 @@ def test_dashboard_command_failures_return_json_errors():
     def runner(command):
         raise RuntimeError("ip netns is not available")
 
-    client = TestClient(create_app(command_runner=runner), raise_server_exceptions=False)
+    client = TestClient(create_app(mode="live", command_runner=runner), raise_server_exceptions=False)
 
     response = client.post("/api/iperf/probe", json={"seconds": 1})
 
@@ -236,7 +261,7 @@ def test_dashboard_html_contains_visual_controls():
 def test_dashboard_create_app_uses_project_static_assets_outside_cwd(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
 
-    client = TestClient(create_app(command_runner=lambda command: "ok"))
+    client = TestClient(create_app(mode="live", command_runner=lambda command: "ok"))
     response = client.get("/")
 
     assert response.status_code == 200
@@ -250,11 +275,12 @@ def test_parse_current_route_from_linux_route_output():
 
 
 def test_dashboard_metrics_endpoint_exposes_live_observability_shape():
-    commands = []
+    kernel = KernelRoutes()
+    kernel.forward = kernel.reply = "b"
+    commands = kernel.commands
     client = TestClient(
-        create_app(
-            command_runner=lambda command: commands.append(command)
-            or "10.0.99.2 via 10.0.20.2 dev r-b src 10.0.20.1"
+        create_app(mode="live",
+            command_runner=kernel
         )
     )
 
@@ -268,7 +294,7 @@ def test_dashboard_metrics_endpoint_exposes_live_observability_shape():
     assert {"pps", "bps", "rtt_ms", "loss_rate", "jitter_ms", "throughput_mbps", "prediction"}.issubset(
         data["paths"]["path_a"]
     )
-    assert "next_5s_rtt" in data["paths"]["path_a"]["prediction"]
+    assert data["paths"]["path_a"]["prediction"] is None
 
 
 def test_dashboard_metrics_endpoint_merges_ebpf_telemetry_jsonl(tmp_path: Path):
@@ -276,7 +302,7 @@ def test_dashboard_metrics_endpoint_merges_ebpf_telemetry_jsonl(tmp_path: Path):
     telemetry_path.write_text(
         json.dumps(
             {
-                "timestamp": 123.0,
+                "timestamp": time.time(),
                 "paths": {
                     "path_a": {"pps": 12.5, "bps": 1000.0, "avg_packet_size": 10.0},
                     "path_b": {"pps": 2.0, "bps": 250.0, "avg_packet_size": 15.0},
@@ -286,7 +312,7 @@ def test_dashboard_metrics_endpoint_merges_ebpf_telemetry_jsonl(tmp_path: Path):
         + "\n"
     )
     client = TestClient(
-        create_app(
+        create_app(mode="live",
             command_runner=lambda command: "10.0.99.2 via 10.0.10.2 dev r-a src 10.0.10.1",
             telemetry_path=telemetry_path,
         )
@@ -306,7 +332,7 @@ def test_dashboard_metrics_endpoint_ignores_invalid_ebpf_telemetry_values(tmp_pa
     telemetry_path.write_text(
         json.dumps(
             {
-                "timestamp": 123.0,
+                "timestamp": time.time(),
                 "paths": {
                     "path_a": {
                         "pps": "bad",
@@ -322,7 +348,7 @@ def test_dashboard_metrics_endpoint_ignores_invalid_ebpf_telemetry_values(tmp_pa
         + "\n"
     )
     client = TestClient(
-        create_app(
+        create_app(mode="live",
             command_runner=lambda command: "10.0.99.2 via 10.0.10.2 dev r-a src 10.0.10.1",
             telemetry_path=telemetry_path,
         ),
@@ -334,20 +360,20 @@ def test_dashboard_metrics_endpoint_ignores_invalid_ebpf_telemetry_values(tmp_pa
     assert response.status_code == 200
     paths = response.json()["paths"]
     path_a = paths["path_a"]
-    assert path_a["pps"] == 0.0
+    assert path_a["pps"] is None
     assert path_a["bps"] == 1000.0
     assert "avg_packet_size" not in path_a
     assert "packets_total" not in path_a
     assert "bytes_total" not in path_a
-    assert paths["path_b"]["pps"] == 0.0
-    assert paths["path_b"]["bps"] == 0.0
+    assert paths["path_b"]["pps"] is None
+    assert paths["path_b"]["bps"] is None
 
 
 def test_dashboard_metrics_endpoint_ignores_unreadable_telemetry_path(tmp_path: Path):
     telemetry_path = tmp_path / "ebpf_metrics.jsonl"
     telemetry_path.mkdir()
     client = TestClient(
-        create_app(
+        create_app(mode="live",
             command_runner=lambda command: "10.0.99.2 via 10.0.10.2 dev r-a src 10.0.10.1",
             telemetry_path=telemetry_path,
         ),
@@ -358,15 +384,15 @@ def test_dashboard_metrics_endpoint_ignores_unreadable_telemetry_path(tmp_path: 
 
     assert response.status_code == 200
     paths = response.json()["paths"]
-    assert paths["path_a"]["pps"] == 0.0
-    assert paths["path_b"]["pps"] == 0.0
+    assert paths["path_a"]["pps"] is None
+    assert paths["path_b"]["pps"] is None
 
 
 def test_dashboard_metrics_endpoint_ignores_non_utf8_telemetry_file(tmp_path: Path):
     telemetry_path = tmp_path / "ebpf_metrics.jsonl"
     telemetry_path.write_bytes(b"\xff\xfe\x00")
     client = TestClient(
-        create_app(
+        create_app(mode="live",
             command_runner=lambda command: "10.0.99.2 via 10.0.10.2 dev r-a src 10.0.10.1",
             telemetry_path=telemetry_path,
         ),
@@ -377,8 +403,8 @@ def test_dashboard_metrics_endpoint_ignores_non_utf8_telemetry_file(tmp_path: Pa
 
     assert response.status_code == 200
     paths = response.json()["paths"]
-    assert paths["path_a"]["pps"] == 0.0
-    assert paths["path_b"]["pps"] == 0.0
+    assert paths["path_a"]["pps"] is None
+    assert paths["path_b"]["pps"] is None
 
 
 def test_dashboard_results_endpoint_reads_strategy_csv(tmp_path: Path):
@@ -394,7 +420,7 @@ def test_dashboard_results_endpoint_reads_strategy_csv(tmp_path: Path):
         "sla_violations": 0,
     }
     pd.DataFrame(complete_result_rows(required_row)).to_csv(results_path, index=False)
-    client = TestClient(create_app(command_runner=lambda command: "ok", results_path=results_path))
+    client = TestClient(create_app(mode="live", command_runner=lambda command: "ok", results_path=results_path))
 
     response = client.get("/api/results")
 
@@ -404,7 +430,7 @@ def test_dashboard_results_endpoint_reads_strategy_csv(tmp_path: Path):
 
 def test_dashboard_results_endpoint_generates_missing_strategy_csv(tmp_path: Path):
     results_path = tmp_path / "missing_strategy_comparison.csv"
-    client = TestClient(create_app(command_runner=lambda command: "ok", results_path=results_path))
+    client = TestClient(create_app(mode="live", command_runner=lambda command: "ok", results_path=results_path))
 
     response = client.get("/api/results")
 
@@ -448,7 +474,7 @@ def test_dashboard_results_endpoint_regenerates_invalid_strategy_csv(tmp_path: P
     }.items():
         results_path = tmp_path / filename
         results_path.write_text(content)
-        client = TestClient(create_app(command_runner=lambda command: "ok", results_path=results_path))
+        client = TestClient(create_app(mode="live", command_runner=lambda command: "ok", results_path=results_path))
 
         response = client.get("/api/results")
 
@@ -501,3 +527,33 @@ def test_control_mutations_return_503_when_disabled():
     ]:
         response = client.post(path, json=body)
         assert response.status_code == 503
+
+
+def test_simulation_never_calls_kernel_even_for_privileged_endpoints(tmp_path):
+    commands = []
+    client = TestClient(create_app(mode='simulation', command_runner=lambda cmd: commands.append(cmd)))
+    assert client.get('/api/metrics').status_code == 200
+    for endpoint, payload in [
+        ('/api/route/force', {'path': 'path_b'}),
+        ('/api/topology/impair-a', None),
+        ('/api/iperf/start', None),
+        ('/api/route/custom', {'destination_cidr': '10.0.50.0/24', 'path': 'path_a'}),
+    ]:
+        assert client.post(endpoint, json=payload).status_code in (409, 503)
+    assert commands == []
+
+
+def test_missing_and_stale_measurements_do_not_become_fake_predictions(tmp_path):
+    from routing_optimizer.live_metrics import build_metrics_snapshot
+
+    path = tmp_path / 'metrics.jsonl'
+    missing = build_metrics_snapshot('', path)
+    assert missing['paths']['path_a']['rtt_ms'] is None
+    assert missing['paths']['path_a']['prediction'] is None
+    path.write_text(json.dumps({'timestamp': 1, 'paths': {'path_a': {'pps': 12}}}) + '\n')
+    stale = build_metrics_snapshot('', path)
+    assert stale['telemetry_status'] == 'stale'
+    assert stale['updated_at'] == 1
+    assert stale['paths']['path_a']['pps'] is None
+    path.write_text('[]\nnull\n{"paths":')
+    assert build_metrics_snapshot('', path)['telemetry_status'] == 'missing'

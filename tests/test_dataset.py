@@ -224,3 +224,20 @@ def test_append_training_rows_writes_header_when_existing_file_is_empty(tmp_path
 
     first_line = path.read_text().splitlines()[0]
     assert first_line == ",".join(FEATURE_COLUMNS + TARGET_COLUMNS)
+
+
+def test_measured_training_uses_time_windows_and_never_crosses_runs():
+    from routing_optimizer.dataset import build_measured_rows
+
+    def record(t, run='one'):
+        return {'source': 'measured', 'run_id': run, 'timestamp': float(t),
+                'traffic_type': 'interactive', 'current_route': 'path_a',
+                'paths': {p: {'pps': 10., 'bps': 800., 'rtt_ms': float(t),
+                             'loss_rate': 0., 'jitter_ms': 1., 'throughput_mbps': 20.}
+                          for p in ('path_a', 'path_b')}}
+    rows = build_measured_rows([record(t) for t in range(16)])
+    assert len(rows) == 2
+    assert rows[0].rtt_mean_10s == 5.0
+    assert rows[0].next_5s_rtt == 13.0
+    assert build_measured_rows([record(t, 'one' if t < 8 else 'two') for t in range(16)]) == []
+    assert build_measured_rows([record(t) for t in (0, 1, 2, 10, 11, 15)]) == []

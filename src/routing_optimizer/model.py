@@ -1,6 +1,7 @@
 from pathlib import Path
 import argparse
 import math
+import json
 from numbers import Real
 
 import joblib
@@ -216,12 +217,40 @@ def load_model(model_path: Path) -> Pipeline:
     return joblib.load(model_path)
 
 
+def train_measured_model(log_paths: list[Path], model_path: Path) -> dict:
+    from dataclasses import asdict
+    from routing_optimizer.collection import read_measurement_logs
+    from routing_optimizer.dataset import build_measured_rows
+
+    records = read_measurement_logs(log_paths)
+    rows = build_measured_rows(records)
+    if not rows:
+        raise ValueError("No complete measured 10s input / 5s target windows; collect at least 20s with all probes running")
+    model = train_model_from_frame(pd.DataFrame([asdict(row) for row in rows]))
+    metadata = {"source": "measured", "input_seconds": 10, "future_seconds": 5,
+                "run_ids": sorted({record['run_id'] for record in records if record.get('source') == 'measured' and record.get('run_id')}),
+                "traffic_types": sorted({row.traffic_type for row in rows}), "training_rows": len(rows)}
+    model.routing_metadata = metadata
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(model, model_path)
+    model_path.with_suffix('.json').write_text(json.dumps(metadata, indent=2) + "\n")
+    return metadata
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--csv", default="data/experiments/training.csv")
     parser.add_argument("--model", default="models/routing_model.joblib")
+    parser.add_argument("--measured-log", type=Path, action="append", help="Explicit measured training; repeat for multiple runs")
     args = parser.parse_args()
-    train_model(Path(args.csv), Path(args.model))
+    if args.measured_log:
+        try:
+            metadata = train_measured_model(args.measured_log, Path(args.model))
+        except (ValueError, OSError) as exc:
+            parser.error(str(exc))
+        print(metadata)
+    else:
+        train_model(Path(args.csv), Path(args.model))
     print(f"Saved model to {args.model}")
 
 

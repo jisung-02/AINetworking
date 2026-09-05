@@ -84,6 +84,9 @@ setup_routes() {
   run ip netns exec "$NS_MIDB" ip route replace 10.0.99.2/32 via 10.0.21.2 dev b-s
 
   run ip netns exec "$NS_SERVER" ip route replace 10.0.1.0/24 via 10.0.11.1 dev s-a
+  # Per-path probe replies stay independent of the selected service route.
+  run ip netns exec "$NS_SERVER" ip route replace 10.0.10.0/24 via 10.0.11.1 dev s-a
+  run ip netns exec "$NS_SERVER" ip route replace 10.0.20.0/24 via 10.0.21.1 dev s-b
 }
 
 baseline_tc() {

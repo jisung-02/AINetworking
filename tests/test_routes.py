@@ -103,3 +103,36 @@ def test_apply_route_commands_run_with_noninteractive_sudo(monkeypatch):
     assert calls[2][0][:2] == ["sudo", "-n"]
     assert "ip route delete 10.0.50.0/24" in " ".join(calls[2][0])
     assert calls[2][1] is True
+
+
+def test_verified_route_application_checks_both_directions_and_rolls_back():
+    from routing_optimizer.routes import apply_service_route, read_service_route
+
+    class Kernel:
+        forward = 'path_a'
+        reply = 'path_a'
+        fail_reply = True
+
+        def __call__(self, command):
+            namespace = command[5]
+            if 'replace' in command:
+                selected = 'path_b' if command[-1] in ('r-b', 's-b') else 'path_a'
+                if namespace == 'server' and selected == 'path_b' and self.fail_reply:
+                    raise RuntimeError('reply failed')
+                if namespace == 'router':
+                    self.forward = selected
+                else:
+                    self.reply = selected
+                return ''
+            if namespace == 'router':
+                return 'via 10.0.10.2 dev r-a' if self.forward == 'path_a' else 'via 10.0.20.2 dev r-b'
+            return 'via 10.0.11.1 dev s-a' if self.reply == 'path_a' else 'via 10.0.21.1 dev s-b'
+
+    kernel = Kernel()
+    with pytest.raises(RuntimeError, match='reply failed'):
+        apply_service_route('path_b', kernel)
+    assert read_service_route(kernel) == 'path_a'
+    kernel.fail_reply = False
+    assert apply_service_route('path_b', kernel) == 'path_b'
+    kernel.reply = 'path_a'
+    assert read_service_route(kernel) == 'unknown'

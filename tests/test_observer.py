@@ -136,3 +136,28 @@ def test_run_observer_script_feeds_dashboard_jsonl():
     assert '--output-jsonl "$OUTPUT_JSONL"' in script
     assert "mkdir -p logs" in script
     assert script_path.stat().st_mode & 0o111
+
+
+def test_observer_rates_use_elapsed_time_including_scheduler_delay(monkeypatch, capsys):
+    import sys
+    from types import SimpleNamespace
+    from routing_optimizer import observer
+
+    class BPF:
+        SOCKET_FILTER = 1
+        def __init__(self, **kwargs): pass
+        def load_func(self, *args): return None
+        def attach_raw_socket(self, *args): pass
+    monkeypatch.setitem(sys.modules, 'bcc', SimpleNamespace(BPF=BPF))
+    counters = iter([{'path_a': CounterSnapshot(0, 0)}, {'path_a': CounterSnapshot(10, 100)}])
+    monkeypatch.setattr(observer, 'read_bpf_counters', lambda bpf: next(counters))
+    clock = iter([10., 12.5])
+    monkeypatch.setattr(observer.time, 'monotonic', lambda: next(clock))
+    sleeps = iter([None])
+    def sleep(_):
+        try: next(sleeps)
+        except StopIteration: raise KeyboardInterrupt
+    monkeypatch.setattr(observer.time, 'sleep', sleep)
+    with pytest.raises(KeyboardInterrupt):
+        observer.run_observer('a', 'b', 1.)
+    assert json.loads(capsys.readouterr().out)['paths']['path_a']['pps'] == 4.

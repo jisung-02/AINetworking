@@ -200,3 +200,36 @@ def test_ping_from_namespace_rejects_invalid_probe_arguments_without_running_com
             ping_from_namespace("client", "10.0.99.2", **arguments)
 
     assert calls == []
+
+
+def test_collection_probes_each_path_without_switching_service_route(tmp_path, monkeypatch):
+    import json
+    import time
+    from routing_optimizer.collection import collect_snapshot
+
+    telemetry = tmp_path / 'ebpf.jsonl'
+    monkeypatch.setattr('routing_optimizer.collection.time.time', lambda: 100.)
+    telemetry.write_text(json.dumps({'timestamp': 98., 'paths': {
+        p: {'packets_total': 10, 'bytes_total': 100} for p in ('path_a', 'path_b')}}) + '\n')
+    commands = []
+    def runner(command):
+        commands.append(command)
+        if 'ping' in command:
+            telemetry.write_text(json.dumps({'timestamp': 100., 'paths': {
+                p: {'pps': 999., 'bps': 999., 'packets_total': 50, 'bytes_total': 500}
+                for p in ('path_a', 'path_b')}}) + '\n')
+            return '3 packets transmitted, 3 received, 0% packet loss\nrtt min/avg/max/mdev = 1/20/25/2 ms'
+        if 'iperf3' in command:
+            return '{"end":{"sum_received":{"bits_per_second":10000000}}}'
+        if 'router' in command:
+            return 'via 10.0.10.2 dev r-a'
+        return 'via 10.0.11.1 dev s-a'
+    record = collect_snapshot(telemetry, runner, 'interactive', 'run-1')
+    assert record['source'] == 'measured'
+    assert record['paths']['path_a']['rtt_ms'] == 20.
+    assert record['paths']['path_b']['throughput_mbps'] == 10.
+    assert record['paths']['path_a']['pps'] == 20.
+    probes = [cmd for cmd in commands if 'ping' in cmd or 'iperf3' in cmd]
+    assert any('10.0.11.2' in cmd for cmd in probes)
+    assert any('10.0.21.2' in cmd for cmd in probes)
+    assert all('replace' not in cmd for cmd in commands)

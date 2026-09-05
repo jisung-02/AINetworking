@@ -72,6 +72,8 @@ def _clamp_prediction(prediction: dict[str, float]) -> dict[str, float]:
 
 class LiveController:
     def __init__(self, model, scenario_name: str | None = None, strategy: str = "ml", env_seed: int = 0):
+        self.paused = False
+        self.error = None
         self.model = model
         self._env_seed = env_seed
         self.impair_level = 0
@@ -174,7 +176,8 @@ class LiveController:
             self._buffer_b.pop(0)
 
         pred_a, std_a, pred_b, std_b = self._predict()
-        decision = self._decide(eff_a, eff_b, pred_a, std_a, pred_b, std_b)
+        decision = (RouteDecision(self.current_route, "paused", 0.0) if self.paused else
+                    self._decide(eff_a, eff_b, pred_a, std_a, pred_b, std_b))
 
         if decision.selected_route != self.current_route:
             self.switch_log.insert(
@@ -200,8 +203,26 @@ class LiveController:
         self.step += 1
         return self._state
 
+    def pause(self):
+        self.paused = True
+
+    def resume(self):
+        self.paused = False
+
+    def force_route(self, route):
+        if route not in ("path_a", "path_b"):
+            raise ValueError(f"Unknown path: {route}")
+        self.paused = True
+        self.current_route = route
+        self._last_switch_step = self.step
+        self._state["current_route"] = route
+        self._last_decision = {"reason": "manual", "selected": route, "switch_score": 0.0}
+        self._state["decision"] = dict(self._last_decision)
+        return self.state()
+
     def state(self) -> dict[str, object]:
-        return self._state
+        return {**self._state, "mode": "simulation", "source": "synthetic",
+                "paused": self.paused, "error": None, "telemetry_status": "simulated"}
 
     # --- presentation --------------------------------------------------
     def _path_view(self, eff, prediction):

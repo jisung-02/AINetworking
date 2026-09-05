@@ -44,89 +44,83 @@ def parse_current_route(route_output: str) -> str:
     return "unknown"
 
 
-def default_path_metrics(path_name: str) -> dict[str, float | dict[str, float]]:
-    """Placeholder baseline metrics shown by the dashboard.
-
-    These are static defaults, NOT model output: the ``prediction`` block simply
-    echoes the baseline values. They render the dashboard when live eBPF
-    telemetry is not wired in. The model-driven comparison the report relies on
-    lives in ``routing_optimizer.simulation``.
-    """
-    if path_name == "path_a":
-        rtt_ms = 10.0
-        loss_rate = 0.0
-        jitter_ms = 2.0
-        throughput_mbps = 60.0
-    else:
-        rtt_ms = 25.0
-        loss_rate = 0.0
-        jitter_ms = 3.0
-        throughput_mbps = 55.0
-
-    return {
-        "pps": 0.0,
-        "bps": 0.0,
-        "rtt_ms": rtt_ms,
-        "loss_rate": loss_rate,
-        "jitter_ms": jitter_ms,
-        "throughput_mbps": throughput_mbps,
-        "prediction": {
-            "next_5s_rtt": rtt_ms,
-            "next_5s_loss": loss_rate,
-            "next_5s_jitter": jitter_ms,
-            "next_5s_throughput": throughput_mbps,
-        },
-    }
+METRIC_FIELDS = ("pps", "bps", "rtt_ms", "loss_rate", "jitter_ms", "throughput_mbps")
+MAX_TELEMETRY_AGE = 5.0
 
 
-def load_latest_observer_paths(telemetry_path: Path | None) -> dict[str, dict[str, float]]:
-    if telemetry_path is None or not telemetry_path.is_file():
+def default_path_metrics(path_name: str) -> dict:
+    return {**dict.fromkeys(METRIC_FIELDS), "prediction": None}
+
+
+def load_latest_record(path: Path | None) -> dict:
+    if path is None:
         return {}
     try:
-        lines = telemetry_path.read_text().splitlines()
-    except (OSError, UnicodeDecodeError):
+        with path.open("rb") as handle:
+            handle.seek(0, 2)
+            size = handle.tell()
+            handle.seek(max(0, size - 65536))
+            lines = handle.read().splitlines()
+        if size > 65536:
+            lines = lines[1:]
+    except OSError:
         return {}
     for line in reversed(lines):
         try:
             payload = json.loads(line)
-        except json.JSONDecodeError:
+        except (ValueError, UnicodeDecodeError):
             continue
-        paths = payload.get("paths")
-        if isinstance(paths, dict):
-            return paths
+        if isinstance(payload, dict) and isinstance(payload.get("paths"), dict):
+            timestamp = payload.get("timestamp")
+            if isinstance(timestamp, (int, float)) and not isinstance(timestamp, bool) and math.isfinite(timestamp):
+                return payload
     return {}
 
 
-def merge_observer_metrics(
-    metrics: dict[str, float | dict[str, float]], observer_metrics: dict[str, float]
-) -> dict[str, float | dict[str, float]]:
+def telemetry_status(record: dict, now: float | None = None, max_age: float = MAX_TELEMETRY_AGE) -> str:
+    if not record:
+        return "missing"
+    age = (time.time() if now is None else now) - record["timestamp"]
+    return "fresh" if 0 <= age <= max_age else "stale"
+
+
+def load_latest_observer_paths(telemetry_path: Path | None) -> dict:
+    record = load_latest_record(telemetry_path)
+    return record["paths"] if telemetry_status(record) == "fresh" else {}
+
+
+def merge_observer_metrics(metrics: dict, observer_metrics: dict) -> dict:
     merged = dict(metrics)
     if not isinstance(observer_metrics, dict):
         return merged
-    for key in ["pps", "bps", "avg_packet_size", "packets_total", "bytes_total"]:
-        if key in observer_metrics:
-            try:
-                value = float(observer_metrics[key])
-            except (TypeError, ValueError):
-                continue
-            if not math.isfinite(value) or value < 0:
-                continue
-            merged[key] = value
+    for key in (*METRIC_FIELDS, "avg_packet_size", "packets_total", "bytes_total"):
+        value = observer_metrics.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        if not math.isfinite(value) or value < 0 or (key == "loss_rate" and value > 1):
+            continue
+        merged[key] = float(value)
     return merged
 
 
-def build_metrics_snapshot(route_output: str, telemetry_path: Path | None = None) -> dict[str, object]:
-    observer_paths = load_latest_observer_paths(telemetry_path)
+def build_metrics_snapshot(route_output: str, telemetry_path: Path | None = None) -> dict:
+    record = load_latest_record(telemetry_path)
+    status = telemetry_status(record)
+    paths = record.get("paths", {}) if status == "fresh" else {}
     return {
-        "updated_at": time.time(),
+        "mode": "live",
+        "updated_at": record.get("timestamp"),
+        "telemetry_status": status,
+        "source": record.get("source", "ebpf" if record else None),
+        "sources": record.get("sources", {"pps": "eBPF", "bps": "eBPF"} if record else {}),
         "current_route": parse_current_route(route_output),
         "paths": {
-            path_name: {
+            name: {
                 "router_iface": path.router_iface,
                 "next_hop": path.next_hop,
-                **merge_observer_metrics(default_path_metrics(path_name), observer_paths.get(path_name, {})),
+                **merge_observer_metrics(default_path_metrics(name), paths.get(name, {})),
             }
-            for path_name, path in PATHS.items()
+            for name, path in PATHS.items()
         },
     }
 

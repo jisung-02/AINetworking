@@ -32,7 +32,7 @@ static int record_packet(struct __sk_buff *skb, u32 key) {
         __sync_fetch_and_add(&counter->packets, 1);
         __sync_fetch_and_add(&counter->bytes, skb->len);
     }
-    return skb->len;
+    return 0;
 }
 
 int count_path_a(struct __sk_buff *skb) {
@@ -119,11 +119,14 @@ def run_observer(iface_a: str, iface_b: str, interval_seconds: float, output_jso
     bpf.attach_raw_socket(bpf.load_func("count_path_b", BPF.SOCKET_FILTER), iface_b)
 
     previous = read_bpf_counters(bpf)
+    previous_time = time.monotonic()
     while True:
         time.sleep(interval_seconds)
         current = read_bpf_counters(bpf)
-        sample = compute_rate_sample(previous, current, interval_seconds)
-        payload = {"timestamp": time.time(), "paths": sample}
+        current_time = time.monotonic()
+        sample = compute_rate_sample(previous, current, current_time - previous_time)
+        previous_time = current_time
+        payload = {"timestamp": time.time(), "source": "ebpf", "paths": sample}
         print(json.dumps(payload), flush=True)
         if output_jsonl is not None:
             write_jsonl_sample(output_jsonl, payload)

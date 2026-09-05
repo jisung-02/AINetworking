@@ -300,3 +300,14 @@ def test_prediction_uncertainty_cost_rejects_invalid_std_values():
 
     with pytest.raises(ValueError, match="Invalid prediction uncertainty"):
         prediction_uncertainty_cost(valid_stds, "interactive", scale=-1.0)
+
+
+def test_measured_training_never_falls_back_to_simulation(tmp_path):
+    from routing_optimizer.model import train_measured_model
+    with pytest.raises((ValueError, FileNotFoundError)):
+        train_measured_model([tmp_path / 'missing.jsonl'], tmp_path / 'model.joblib')
+    invalid = tmp_path / 'invalid.jsonl'
+    invalid.write_text('[]\n')
+    with pytest.raises(ValueError):
+        train_measured_model([invalid], tmp_path / 'model.joblib')
+    assert not (tmp_path / 'model.joblib').exists()
