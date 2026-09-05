@@ -1,0 +1,13 @@
+{
+  "source": "measured",
+  "run_ids": [
+    "cbad0410-0e5e-4f26-892f-4b5a816bc089"
+  ],
+  "rows": 10,
+  "prediction_mae": {
+    "next_5s_rtt": 4.228768749999975,
+    "next_5s_loss": 0.0,
+    "next_5s_jitter": 0.7496012500000003,
+    "next_5s_throughput": 146.73024956734542
+  }
+}

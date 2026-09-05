@@ -1,0 +1,37 @@
+{
+  "source": "synthetic",
+  "training_seeds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "tuning_seeds": [
+    7,
+    8
+  ],
+  "evaluation_seeds": [
+    20,
+    21,
+    22,
+    23,
+    24
+  ],
+  "stress_multipliers": [
+    1.0,
+    1.25
+  ],
+  "rule_tuned": {
+    "cooldown_seconds": 5.0,
+    "switching_penalty": 16.0
+  },
+  "prediction_mae": {
+    "next_5s_rtt": 6.468740183469887,
+    "next_5s_loss": 0.015844226664266613,
+    "next_5s_jitter": 2.1436067365208835,
+    "next_5s_throughput": 2.7811886026690145
+  },
+  "note": "Tree spread is a heuristic, not calibrated confidence. Synthetic performance does not establish real-network superiority."
+}

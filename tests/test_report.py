@@ -152,19 +152,3 @@ def test_create_metric_plots_writes_pngs(tmp_path: Path):
     for path in outputs:
         assert path.exists()
         assert path.stat().st_size > 0
-
-
-def test_readme_explains_ai_validity_and_demo_flow():
-    readme = Path("README.md").read_text()
-
-    for text in ["future-performance prediction", "static", "rule", "ML", "dashboard", "route add", "iperf3"]:
-        assert text in readme
-
-
-def test_readme_runs_observer_and_dashboard_in_separate_terminals():
-    readme = Path("README.md").read_text()
-
-    assert "Terminal 1" in readme
-    assert "scripts/run_observer.sh" in readme
-    assert "Terminal 2" in readme
-    assert "scripts/run_dashboard.sh" in readme

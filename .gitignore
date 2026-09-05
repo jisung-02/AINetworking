@@ -3,10 +3,10 @@
 __pycache__/
 .pytest_cache/
 *.pyc
-docs/
 data/experiments/*.csv
 logs/
 models/*.joblib
 reports/figures/*.png
 reports/run_summary.md
 .gstack/
+models/*.json

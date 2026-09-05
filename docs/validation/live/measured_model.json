@@ -1,0 +1,14 @@
+{
+  "source": "measured",
+  "input_seconds": 10,
+  "future_seconds": 5,
+  "run_ids": [
+    "0e489280-21e5-4ca2-a72b-54d86a6fecdb",
+    "74159c5d-0555-44e0-8e27-7509bd62a784",
+    "906fb45e-8203-4c6b-b328-d227cb114f84"
+  ],
+  "traffic_types": [
+    "interactive"
+  ],
+  "training_rows": 22
+}

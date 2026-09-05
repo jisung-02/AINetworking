@@ -1,0 +1,93 @@
+{
+  "kernel": "6.8.0-134-generic",
+  "started_at": 1788588383.9079769,
+  "training": {
+    "source": "measured",
+    "input_seconds": 10,
+    "future_seconds": 5,
+    "run_ids": [
+      "0e489280-21e5-4ca2-a72b-54d86a6fecdb",
+      "74159c5d-0555-44e0-8e27-7509bd62a784",
+      "906fb45e-8203-4c6b-b328-d227cb114f84"
+    ],
+    "traffic_types": [
+      "interactive"
+    ],
+    "training_rows": 22
+  },
+  "evaluation_run_id": "cbad0410-0e5e-4f26-892f-4b5a816bc089",
+  "final_state": {
+    "enabled": true,
+    "mode": "live",
+    "source": "measured",
+    "paused": false,
+    "error": null,
+    "current_route": "path_b",
+    "strategy": "ml",
+    "traffic_type": "interactive",
+    "updated_at": 1788588522.8553228,
+    "telemetry_status": "fresh",
+    "decision": {
+      "reason": "already_best",
+      "selected": "path_b",
+      "switch_score": 0.0
+    },
+    "paths": {
+      "path_a": {
+        "pps": 152.02419507495708,
+        "bps": 8481051.151210735,
+        "rtt_ms": 112.068,
+        "loss_rate": 0.0,
+        "jitter_ms": 2.297,
+        "throughput_mbps": 21.595614479667184,
+        "prediction": {
+          "next_5s_rtt": 107.13202499999996,
+          "next_5s_loss": 0.0,
+          "next_5s_jitter": 1.6005625000000017,
+          "next_5s_throughput": 101.67932783192448
+        },
+        "avg_packet_size": 6973.438625204582,
+        "packets_total": 135321.0,
+        "bytes_total": 5268967312.0
+      },
+      "path_b": {
+        "pps": 300.56502070466144,
+        "bps": 35246923.584072076,
+        "rtt_ms": 28.739,
+        "loss_rate": 0.0,
+        "jitter_ms": 1.327,
+        "throughput_mbps": 33.54642965169036,
+        "prediction": {
+          "next_5s_rtt": 32.933562499999994,
+          "next_5s_loss": 0.0,
+          "next_5s_jitter": 1.2157375000000001,
+          "next_5s_throughput": 492.272762053951
+        },
+        "avg_packet_size": 14658.610099337748,
+        "packets_total": 128622.0,
+        "bytes_total": 3825691172.0
+      }
+    },
+    "switches": 1,
+    "log": [
+      {
+        "timestamp": 1788588498.4395564,
+        "from": "path_a",
+        "to": "path_b",
+        "reason": "predicted_gain"
+      }
+    ],
+    "model_source": "measured"
+  },
+  "kernel_route": "path_b",
+  "verified_switch": true,
+  "manual_override": true,
+  "stale_reason": "stale_telemetry",
+  "samples": 37,
+  "probe_errors": 0,
+  "observed_packets": {
+    "path_a": 135321.0,
+    "path_b": 128622.0
+  },
+  "finished_at": 1788588522.9840138
+}
